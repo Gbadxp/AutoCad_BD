@@ -77,14 +77,24 @@ namespace FiberPlugin.Commands
             // Cabos e blocos do plugin que já estão no desenho: os postes "perto dos cabos" e a área a ler da base
             var drawnRoutes = new List<IReadOnlyList<(double X, double Y)>>();
             var drawnPoints = new List<(double X, double Y)>();
+            int mapCablesInDrawing = 0;
+            bool polesInDrawing = false;
             using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction())
             {
                 foreach (ObjectId id in CadHelpers.OpenModelSpace(tr, db, OpenMode.ForRead))
                 {
                     DBObject obj = tr.GetObject(id, OpenMode.ForRead);
-                    if (obj is Polyline poly && XDataTags.GetCableName(poly) != null) drawnRoutes.Add(CableDrawing.Path(poly));
-                    else if (obj is BlockReference br && (XDataTags.ReadPole(br) != null || XDataTags.ReadBox(br) != null))
-                        drawnPoints.Add((br.Position.X, br.Position.Y));
+                    if (obj is Polyline poly && XDataTags.GetCableName(poly) != null)
+                    {
+                        drawnRoutes.Add(CableDrawing.Path(poly));
+                        if (XDataTags.IsFromMap(poly)) mapCablesInDrawing++;
+                    }
+                    else if (obj is BlockReference br)
+                    {
+                        bool pole = XDataTags.ReadPole(br) != null;
+                        polesInDrawing |= pole;
+                        if (pole || XDataTags.ReadBox(br) != null) drawnPoints.Add((br.Position.X, br.Position.Y));
+                    }
                 }
             }
 
@@ -134,7 +144,9 @@ namespace FiberPlugin.Commands
                 .Where(f => NetworkImport.DistanceToRoutes(coords[f][0], routes) <= NetworkImport.NearCable));
 
             // Tipo dos cabos de cada grupo (sugerido), escolhido na janela
-            List<CableModel> catalog = groups.Any(g => g.Role == NetworkRole.Cable) ? CableProvider.GetCables(ed) : new List<CableModel>();
+            List<CableModel> catalog = groups.Any(g => g.Role == NetworkRole.Cable) || mapCablesInDrawing > 0
+                ? CableProvider.GetCables(ed)
+                : new List<CableModel>();
             foreach (NetworkGroup g in groups.Where(g => g.Role == NetworkRole.Cable)) g.Cable = NetworkImport.DefaultCable(g, catalog)?.ShortName;
             if (groups.Any(g => g.Role == NetworkRole.Cable) && catalog.Count == 0)
             {
@@ -143,13 +155,16 @@ namespace FiberPlugin.Commands
 
             Func<KmlFeature, bool> takes;
             (double MinX, double MinY, double MaxX, double MaxY)? area;
+            bool glue;
             string fileList = paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} arquivos de {Path.GetFileName(Path.GetDirectoryName(paths[0]))}";
-            using (var form = new UI.NetworkImportForm(groups, catalog.Select(c => c.ShortName).ToList(), coords, nearCables, fileList))
+            using (var form = new UI.NetworkImportForm(groups, catalog.Select(c => c.ShortName).ToList(), coords, nearCables, fileList,
+                       mapCablesInDrawing, polesInDrawing))
             {
                 form.PickInDrawing = () => Pick(ed, form);
                 if (AcApp.ShowModalDialog(form) != System.Windows.Forms.DialogResult.OK) return;
                 area = form.Area;
                 takes = form.Takes;
+                glue = form.GluePoles;
             }
 
             // Postes da base de norte para sul (e de oeste para leste): a numeração sai em ordem no mapa
@@ -193,7 +208,7 @@ namespace FiberPlugin.Commands
                 boxBlocks[kind] = (blockId, scale, offset);
             }
 
-            var result = Draw(doc, chosen, coords, catalog, boxBlocks, poleData, poleBlocks, utm, projectZone == null);
+            var result = Draw(doc, chosen, coords, catalog, boxBlocks, poleData, poleBlocks, glue, utm, projectZone == null);
             Report(ed, result, groups, utm, projectZone == null);
 
             // Zoom no que entrou (na área marcada, ou em tudo o que foi lido)
@@ -213,6 +228,7 @@ namespace FiberPlugin.Commands
             public int Pops, Ceos, Ctos, Cables, Icons, BasePoles, WoodPoles;
             public double CableMeters;
             public int SamePlace, SameCable, SamePole, Renumbered, NoBlock, PoleNoBlock, CableByDescription;
+            public int Glued, PolesOnCables, Reglued; // Cabos novos ligados a postes, passagens por poste e cabos do desenho religados
             public List<string> MissingFibers = new List<string>(); // "48 fibras (CABO-0076)"
             public int Total => Pops + Ceos + Ctos + Cables + Icons + BasePoles;
         }
@@ -220,7 +236,7 @@ namespace FiberPlugin.Commands
         private static ImportResult Draw(Document doc, List<(NetworkGroup Group, List<KmlFeature> Features)> chosen,
             Dictionary<KmlFeature, List<(double X, double Y)>> coords, List<CableModel> catalog,
             Dictionary<string, (ObjectId Id, double Scale, Vector3d Offset)> boxBlocks,
-            Dictionary<KmlFeature, PoleData> poleData, Dictionary<string, ObjectId> poleBlocks, UtmSettings utm, bool setZone)
+            Dictionary<KmlFeature, PoleData> poleData, Dictionary<string, ObjectId> poleBlocks, bool glue, UtmSettings utm, bool setZone)
         {
             Database db = doc.Database;
             var result = new ImportResult();
@@ -239,11 +255,17 @@ namespace FiberPlugin.Commands
                 };
                 var boxPlaces = boxes.Select(b => (b.Data.Kind, b.Position)).ToList();
                 var routes = new List<IReadOnlyList<(double X, double Y)>>();
+                var mapCables = new Dictionary<ObjectId, IReadOnlyList<(double X, double Y)>>(); // Cabos do mapa já no desenho
                 var marks = new List<(string Layer, Point3d Position)>(); // POP e outros pontos já importados
                 foreach (ObjectId id in space)
                 {
                     DBObject obj = tr.GetObject(id, OpenMode.ForRead);
-                    if (obj is Polyline poly && XDataTags.GetCableName(poly) != null) routes.Add(CableDrawing.Path(poly));
+                    if (obj is Polyline poly && XDataTags.GetCableName(poly) != null)
+                    {
+                        IReadOnlyList<(double X, double Y)> path = CableDrawing.Path(poly);
+                        routes.Add(path);
+                        if (XDataTags.IsFromMap(poly)) mapCables[id] = path;
+                    }
                     else if (obj is BlockReference mark && (mark.Layer.Equals(PopLayer, StringComparison.OrdinalIgnoreCase) ||
                                                             mark.Layer.Equals(OtherLayer, StringComparison.OrdinalIgnoreCase)))
                         marks.Add((mark.Layer, mark.Position));
@@ -278,6 +300,9 @@ namespace FiberPlugin.Commands
                 bool PoleThere(Point3d p, string id) =>
                     (id.Length > 0 && poleIds.Contains(id)) || poles.Any(q => q.Position.DistanceTo(p) <= NetworkImport.DrawnPole);
                 int nextPole = 1;
+                // Postes para ligar os cabos: os do desenho e os da base que entram agora (que vêm antes dos cabos)
+                List<(double X, double Y)>? polePoints = null;
+                List<(double X, double Y)> PolePoints() => polePoints ??= poles.Select(p => (p.Position.X, p.Position.Y)).ToList();
 
                 double scale = DrawingScale.Factor(db);
                 foreach (var (group, features) in chosen)
@@ -334,14 +359,36 @@ namespace FiberPlugin.Commands
 
                             case NetworkRole.Cable:
                                 if (xy.Count < 2) break;
-                                if (routes.Any(r => NetworkImport.SameRoute(r.ToList(), xy))) { result.SameCable++; break; }
+                                // Ligado aos postes: passa pelos postes perto da linha do mapa (sem nenhum perto, fica o traçado)
+                                int onPoles = 0;
+                                List<(double X, double Y)> route = glue ? NetworkImport.RouteThroughPoles(xy, PolePoints(), out onPoles) : xy;
+                                // Já no desenho: o mesmo traçado do mapa, ou o mesmo percurso pelos postes
+                                if (routes.Any(r =>
+                                    {
+                                        List<(double X, double Y)> drawn = r.ToList();
+                                        return NetworkImport.SameRoute(drawn, xy) || NetworkImport.SameRoute(drawn, route);
+                                    }))
+                                {
+                                    result.SameCable++;
+                                    break;
+                                }
                                 CableModel? cable = NetworkImport.CableFor(f, group, catalog, out bool byDescription);
                                 if (cable == null) break;
                                 if (byDescription) result.CableByDescription++;
                                 else if ((NetworkImport.FibersIn(f.Description) ?? NetworkImport.FibersIn(f.Name)) is int fibers)
                                     result.MissingFibers.Add($"{fibers} fibras ({(f.Name.Length > 0 ? f.Name : "sem nome")})");
-                                result.CableMeters += DrawCable(tr, db, space, xy, cable, group.Backbone);
-                                routes.Add(xy);
+                                if (onPoles > 0)
+                                {
+                                    result.CableMeters += DrawGlued(tr, db, space, route, cable, group.Backbone);
+                                    result.Glued++;
+                                    result.PolesOnCables += onPoles;
+                                    routes.Add(route);
+                                }
+                                else
+                                {
+                                    result.CableMeters += DrawCable(tr, db, space, xy, cable, group.Backbone);
+                                    routes.Add(xy);
+                                }
                                 result.Cables++;
                                 break;
 
@@ -354,9 +401,67 @@ namespace FiberPlugin.Commands
                         }
                     }
                 }
+
+                // Cabos do mapa que já estavam no desenho (de uma importação anterior): passam pelos postes que existem agora.
+                // Só os que vieram do mapa: os lançados à mão nunca mudam.
+                if (glue)
+                {
+                    foreach (KeyValuePair<ObjectId, IReadOnlyList<(double X, double Y)>> entry in mapCables)
+                    {
+                        ObjectId id = entry.Key;
+                        IReadOnlyList<(double X, double Y)> path = entry.Value;
+                        List<(double X, double Y)> route = NetworkImport.RouteThroughPoles(path, PolePoints(), out int on);
+                        if (on == 0 || NetworkImport.SameRoute(path.ToList(), route) || CadHelpers.IsOnLockedLayer(tr, id)) continue;
+                        var old = (Polyline)tr.GetObject(id, OpenMode.ForRead);
+                        string name = XDataTags.GetCableName(old) ?? "";
+                        CableModel cable = CableProvider.Find(catalog, name) ?? new CableModel { ShortName = name, FullName = name };
+                        bool backbone = XDataTags.IsBackbone(old);
+                        EraseCableTexts(tr, space, old, path, name, routes.Where(r => !ReferenceEquals(r, path)).ToList());
+                        old.UpgradeOpen();
+                        old.Erase();
+                        DrawGlued(tr, db, space, route, cable, backbone); // Cabo que já existia: não entra na metragem importada
+                        routes.Remove(path);
+                        routes.Add(route);
+                        result.Reglued++;
+                        result.PolesOnCables += on;
+                    }
+                }
                 tr.Commit();
             }
             return result;
+        }
+
+        /// <summary>Cabo do plugin passando pelos postes (vão a vão, como o Lançar Cabo), marcado como vindo do mapa.</summary>
+        private static double DrawGlued(Transaction tr, Database db, BlockTableRecord space, List<(double X, double Y)> route,
+            CableModel cable, bool backbone)
+        {
+            List<Point3d> vertices = route.Select(p => new Point3d(p.X, p.Y, 0)).ToList();
+            Polyline poly = CableDrawing.Draw(tr, db, space, vertices, CableDrawing.SpanLengths(vertices), cable, backbone);
+            XDataTags.TagCable(tr, db, poly, cable.ShortName, backbone, fromMap: true);
+            return poly.Length;
+        }
+
+        /// <summary>
+        /// Apaga os textos do cabo (nome e metragens, na layer dele), achados como no Trocar Cabo: perto dele e mais perto
+        /// dele que de qualquer outro cabo.
+        /// </summary>
+        private static void EraseCableTexts(Transaction tr, BlockTableRecord space, Polyline poly, IReadOnlyList<(double X, double Y)> path,
+            string name, IList<IReadOnlyList<(double X, double Y)>> others)
+        {
+            var texts = new List<ObjectId>();
+            foreach (ObjectId id in space)
+            {
+                if (tr.GetObject(id, OpenMode.ForRead) is not Entity ent || !ent.Layer.Equals(poly.Layer, StringComparison.OrdinalIgnoreCase)) continue;
+                string? content = ent is MText m ? m.Text : ent is DBText t ? t.TextString : null;
+                if (content == null || CableSwap.Classify(content, name) == CableTextKind.None) continue;
+                double height = ent is MText mt ? mt.TextHeight : ((DBText)ent).Height;
+                Extents3d box;
+                try { box = ent.GeometricExtents; }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { continue; } // Texto vazio
+                var center = ((box.MinPoint.X + box.MaxPoint.X) / 2, (box.MinPoint.Y + box.MaxPoint.Y) / 2);
+                if (CableSwap.Belongs(center, path, others, 4 * height)) texts.Add(id);
+            }
+            foreach (ObjectId id in texts) tr.GetObject(id, OpenMode.ForWrite).Erase();
         }
 
         private static Point3d Point(List<(double X, double Y)> xy) => new Point3d(xy[0].X, xy[0].Y, 0);
@@ -390,7 +495,7 @@ namespace FiberPlugin.Commands
             for (int i = 0; i < xy.Count; i++) poly.AddVertexAt(i, new Point2d(xy[i].X, xy[i].Y), 0, 0, 0);
             if (backbone) poly.ConstantWidth = CableDrawing.BackboneWidth * DrawingScale.Factor(db, ScaleItem.CableText);
             CadHelpers.Append(tr, space, poly);
-            XDataTags.TagCable(tr, db, poly, cable.ShortName, backbone);
+            XDataTags.TagCable(tr, db, poly, cable.ShortName, backbone, fromMap: true); // Pode ser ligado aos postes depois
 
             // Nome e metragem total no trecho mais longo, como os textos do Lançar Cabo
             int longest = Enumerable.Range(0, xy.Count - 1)
@@ -444,9 +549,15 @@ namespace FiberPlugin.Commands
                                 "refaz a numeração seguindo os cabos. DT entra com rotação 0°.");
             int survey = groups.Where(g => g.Role == NetworkRole.Pole).Sum(g => g.Features.Count);
             if (survey > 0) ed.WriteMessage($"\n[INFO]: {survey} poste(s) do levantamento ficaram de fora: os postes vêm da base da Energisa.");
-            if (r.Cables > 0)
-                ed.WriteMessage("\n[INFO]: Os cabos seguem o traçado do mapa, sem passar pelos postes: a metragem é a total de cada cabo; " +
-                                "esforço e metragem vão a vão ficam para quando os cabos forem ligados aos postes.");
+            if (r.Glued > 0 || r.Reglued > 0)
+                ed.WriteMessage($"\n[INFO]: Ligados aos postes: {r.Glued} cabo(s) novo(s)" +
+                                (r.Reglued > 0 ? $" e {r.Reglued} cabo(s) do mapa que já estavam no desenho" : "") +
+                                $", passando {r.PolesOnCables} vez(es) por poste. Esquina sem poste perto ficou como vértice: o Esforço no " +
+                                "Percurso marca SEM POSTE ali.");
+            if (r.Cables - r.Glued > 0)
+                ed.WriteMessage($"\n[INFO]: {r.Cables - r.Glued} cabo(s) seguem o traçado do mapa (sem poste perto ou sem a opção ligados aos " +
+                                "postes): a metragem é a total do cabo. Quando entrarem postes ali, rode o Importar Rede de novo com " +
+                                "\"Ligados aos postes\" que eles passam pelos postes.");
         }
 
         private const double BaseMargin = 0.003; // graus (cerca de 330 m) em volta da rede, na leitura da base de postes

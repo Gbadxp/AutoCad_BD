@@ -14,7 +14,7 @@ Compatível com **AutoCAD 2022, 2023, 2024, 2025 e 2026** (inclusive verticais c
 ## Instalação
 
 ### Instalador pronto (recomendado)
-O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.110.msi`](Instalador/FiberPlugin-1.9.110.msi).
+O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.111.msi`](Instalador/FiberPlugin-1.9.111.msi).
 Baixe, feche o AutoCAD e execute; não precisa compilar nada. Ao abrir o AutoCAD aparece a aba **Fibra**
 e a mensagem *"Fiber Plugin v&lt;versão&gt; carregado"* na linha de comando.
 
@@ -433,9 +433,18 @@ elementos do plugin. É um botão à parte: o **Importar KML** continua como era
   que passa pela área entra inteiro. O que já está no desenho (CTO/CEO/POP a menos de 2 m, o mesmo cabo) não entra de
   novo, então dá para ir importando uma área de cada vez. **Postes da base**: todos na área ou **só perto dos cabos**
   (a até 15 m de um cabo do mapa ou do desenho), para não trazer os postes das ruas sem rede.
+- **Cabos**: **pelo traçado do mapa** (esquina a esquina, com o nome e a metragem total) ou **ligados aos postes** (já
+  vem marcado quando há postes, da base ou do desenho). Ligado aos postes, o cabo passa pelos postes a até 12 m da linha
+  do mapa, na ordem ao longo dela, vão a vão como o Lançar Cabo (nome e metragem de cada vão), e o Esforço no Percurso
+  funciona nele. De dois postes quase no mesmo ponto da linha (os dos dois lados da rua) entra o mais perto dela; esquina
+  sem poste perto fica como vértice (o Esforço no Percurso marca SEM POSTE ali); cabo sem nenhum poste perto fica pelo
+  traçado do mapa. Os cabos que vieram do mapa ficam marcados: rodando o Importar Rede de novo com "Ligados aos postes"
+  (por exemplo, depois de importar mais postes ou de desenhar os que faltavam), eles passam pelos postes novos, com os
+  textos refeitos. Ligar de novo com os mesmos postes não muda nada. Cabo lançado à mão nunca é mexido, e o Trocar Cabo
+  tira a marca do cabo trocado.
 - Sem zona UTM no desenho, a do mapa vira a zona do projeto.
-- Os cabos seguem o traçado do mapa, sem passar pelos postes: a metragem é a total de cada cabo. O esforço e a metragem
-  vão a vão ficam para quando os cabos forem ligados aos postes.
+- Pelo traçado do mapa, a metragem é a total de cada cabo; o esforço e a metragem vão a vão vêm quando ele é ligado aos
+  postes.
 
 ## Ruas do OpenStreetMap
 

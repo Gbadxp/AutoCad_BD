@@ -21,13 +21,18 @@ namespace FiberPlugin.UI
         private readonly ThemedGrid _grid;
         private readonly ChoiceBar _scope;
         private readonly ChoiceBar? _poleScope;
+        private readonly ChoiceBar? _route;
+        private readonly int _mapCablesInDrawing;
         private readonly ThemedButton _pick;
         private readonly StatusLabel _status;
         private readonly ThemedButton _ok;
-        private bool _onlyNearCables;
+        private bool _onlyNearCables, _glue;
 
         /// <summary>Os postes da base entram só se estiverem a até NetworkImport.NearCable de um cabo.</summary>
         public bool OnlyNearCables => _onlyNearCables;
+
+        /// <summary>Os cabos do mapa (os novos e os que já estão no desenho) passam pelos postes.</summary>
+        public bool GluePoles => _glue;
 
         /// <summary>Marca a área no desenho (dois cantos, em coordenadas do desenho); null se o usuário cancelar.</summary>
         public Func<(double X1, double Y1, double X2, double Y2)?>? PickInDrawing { get; set; }
@@ -39,12 +44,16 @@ namespace FiberPlugin.UI
         /// <param name="cables">Nomes curtos dos cabos do catálogo.</param>
         /// <param name="coords">Coordenadas de cada elemento no desenho (UTM), para contar o que cai na área.</param>
         /// <param name="nearCables">Postes da base a até NetworkImport.NearCable de um cabo (do mapa ou do desenho).</param>
+        /// <param name="mapCablesInDrawing">Cabos do mapa já no desenho (de uma importação anterior), que também podem ser ligados.</param>
+        /// <param name="polesInDrawing">O desenho já tem postes.</param>
         public NetworkImportForm(List<NetworkGroup> groups, IList<string> cables,
-            IReadOnlyDictionary<KmlFeature, List<(double X, double Y)>> coords, ISet<KmlFeature> nearCables, string files)
+            IReadOnlyDictionary<KmlFeature, List<(double X, double Y)>> coords, ISet<KmlFeature> nearCables, string files,
+            int mapCablesInDrawing = 0, bool polesInDrawing = false)
         {
             _groups = groups;
             _coords = coords;
             _nearCables = nearCables;
+            _mapCablesInDrawing = mapCablesInDrawing;
             _basePoles = new HashSet<KmlFeature>(groups.Where(g => g.Role == NetworkRole.BasePole).SelectMany(g => g.Features));
 
             Text = "Fiber Plugin - Importar Rede";
@@ -105,10 +114,17 @@ namespace FiberPlugin.UI
                 _poleScope = new ChoiceBar("Todos na área", $"Só perto dos cabos (até {NetworkImport.NearCable:0} m)");
                 options.Add(("Postes da base", _poleScope));
             }
+            if (groups.Any(g => g.Role == NetworkRole.Cable) || mapCablesInDrawing > 0)
+            {
+                // Cabo pelo traçado do mapa (esquina a esquina) ou passando pelos postes (vão a vão, com esforço)
+                _route = new ChoiceBar("Pelo traçado do mapa", $"Ligados aos postes (até {NetworkImport.GlueTolerance:0} m)");
+                options.Add(("Cabos", _route));
+            }
             TableLayoutPanel scope = OptionGrid(130, RowHeight, options.ToArray());
             Label scopeHint = Hint("O que já está no desenho (CTO/CEO/POP no mesmo lugar, o mesmo cabo) não entra de novo, e o poste da base " +
-                                   $"a até {NetworkImport.DrawnPole:0} m de um poste desenhado também não: vale o desenhado. Na área, o cabo " +
-                                   "que passa por ela entra inteiro.");
+                                   $"a até {NetworkImport.DrawnPole:0} m de um poste desenhado também não: vale o desenhado. Ligados aos postes: " +
+                                   "o cabo passa pelos postes perto da linha do mapa (esquina sem poste fica como vértice)" +
+                                   (mapCablesInDrawing > 0 ? $", e os {mapCablesInDrawing} cabo(s) do mapa que já estão no desenho também." : "."));
             _status = new StatusLabel();
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18, 4, 18, 8), BackColor = Theme.Background };
@@ -142,6 +158,12 @@ namespace FiberPlugin.UI
             {
                 _poleScope.SelectedIndex = _nearCables.Count > 0 ? 1 : 0;
                 _poleScope.SelectedChanged += (s, e) => UpdateStatus();
+            }
+            if (_route != null)
+            {
+                // Com postes (da base ou do desenho), os cabos já entram ligados a eles
+                _route.SelectedIndex = _basePoles.Count > 0 || polesInDrawing ? 1 : 0;
+                _route.SelectedChanged += (s, e) => UpdateStatus();
             }
             _pick.Click += (s, e) => Pick();
             _ok.Click += (s, e) =>
@@ -183,6 +205,7 @@ namespace FiberPlugin.UI
             }
             if (_scope.SelectedIndex == 0) Area = null;
             _onlyNearCables = _poleScope?.SelectedIndex == 1;
+            _glue = _route?.SelectedIndex == 1;
         }
 
         /// <summary>

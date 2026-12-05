@@ -126,13 +126,21 @@ namespace FiberPlugin.Core
         public static bool IsStrand(Entity ent) => Read(ent, StrandKind, 0) != null;
 
         /// <summary>Marca a polilinha como cabo do tipo informado (nome curto do catálogo).</summary>
-        public static void TagCable(Transaction tr, Database db, Entity ent, string cableShortName, bool backbone = false)
+        /// <param name="fromMap">Cabo que veio do mapa no Importar Rede: pode ser ligado aos postes de novo quando entrarem
+        /// mais postes. Os cabos lançados à mão nunca têm essa marca.</param>
+        public static void TagCable(Transaction tr, Database db, Entity ent, string cableShortName, bool backbone = false, bool fromMap = false)
         {
-            if (backbone) Write(tr, db, ent, CableKind, Text(cableShortName), Text(BackboneMark));
-            else Write(tr, db, ent, CableKind, Text(cableShortName));
+            var values = new List<TypedValue> { Text(cableShortName) };
+            if (backbone) values.Add(Text(BackboneMark));
+            if (fromMap) values.Add(Text(MapRouteMark));
+            Write(tr, db, ent, CableKind, values.ToArray());
         }
 
         private const string BackboneMark = "BACKBONE";
+        private const string MapRouteMark = "DO_MAPA";
+
+        /// <summary>O cabo veio do mapa no Importar Rede (e ninguém trocou o tipo dele depois).</summary>
+        public static bool IsFromMap(Entity ent) => Read(ent, CableKind, 2)?.Skip(1).Any(v => v.Value as string == MapRouteMark) == true;
 
         /// <summary>O cabo foi lançado como backbone (cabo tronco, Lançar Backbone).</summary>
         public static bool IsBackbone(Entity ent) =>

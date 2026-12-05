@@ -46,6 +46,99 @@ namespace FiberPlugin.Core
         public const double DrawnPole = 5.0;  // m: poste da base a menos disso de um poste já desenhado não entra (vale o desenhado)
         public const double NearCable = 15.0; // m: "só perto dos cabos" pega os postes da base a até isso de um cabo
 
+        public const double GlueTolerance = 12.0; // m: postes a até isso da linha do mapa entram no percurso do cabo
+        private const double SamePoleSpot = 6.0;  // m ao longo da linha: dois postes mais perto que isso (lados da rua) → o mais perto da linha
+
+        /// <summary>
+        /// Percurso do cabo pelos postes ("ligado aos postes"): os postes a até <paramref name="tolerance"/> da linha do mapa,
+        /// na ordem ao longo dela (de dois postes quase no mesmo ponto da linha, como os dos dois lados da rua, fica o mais
+        /// perto dela, para o cabo não fazer zigue-zague). Esquina do mapa sem poste perto fica como vértice (o cálculo de
+        /// esforço avisa SEM POSTE ali), e a ponta do mapa longe de poste também (o cabo chega até ela).
+        /// </summary>
+        /// <param name="onPoles">Quantos postes o percurso usa.</param>
+        /// <remarks>
+        /// Repete até o percurso parar de mudar: passando pelos postes, o cabo fica mais perto de outros postes da mesma rua.
+        /// Assim ligar de novo um cabo já ligado, com os mesmos postes, dá o mesmo percurso (o Importar Rede pode rodar de
+        /// novo sem mexer no que já está certo nem duplicar o cabo).
+        /// </remarks>
+        public static List<(double X, double Y)> RouteThroughPoles(IReadOnlyList<(double X, double Y)> line,
+            IReadOnlyList<(double X, double Y)> poles, out int onPoles, double tolerance = GlueTolerance)
+        {
+            List<(double X, double Y)> route = RouteOnce(line, poles, out onPoles, tolerance);
+            for (int i = 0; i < 6; i++)
+            {
+                List<(double X, double Y)> next = RouteOnce(route, poles, out int n, tolerance);
+                if (SameRoute(next, route, 0.01)) break;
+                route = next;
+                onPoles = n;
+            }
+            return route;
+        }
+
+        private static List<(double X, double Y)> RouteOnce(IReadOnlyList<(double X, double Y)> line,
+            IReadOnlyList<(double X, double Y)> poles, out int onPoles, double tolerance)
+        {
+            var stops = new List<(double Along, (double X, double Y) P, double Offset, bool Pole)>();
+            double minX = line.Min(p => p.X) - tolerance, maxX = line.Max(p => p.X) + tolerance;
+            double minY = line.Min(p => p.Y) - tolerance, maxY = line.Max(p => p.Y) + tolerance;
+            foreach (var pole in poles)
+            {
+                if (pole.X < minX || pole.X > maxX || pole.Y < minY || pole.Y > maxY) continue;
+                var (offset, along) = Project(pole, line);
+                if (offset <= tolerance) stops.Add((along, pole, offset, true));
+            }
+            stops.Sort((a, b) => a.Along.CompareTo(b.Along));
+
+            // Postes quase no mesmo ponto da linha: fica o mais perto dela
+            var kept = new List<(double Along, (double X, double Y) P, double Offset, bool Pole)>();
+            foreach (var s in stops)
+            {
+                if (kept.Count > 0 && s.Along - kept[kept.Count - 1].Along < SamePoleSpot)
+                {
+                    if (s.Offset < kept[kept.Count - 1].Offset) kept[kept.Count - 1] = s;
+                    continue;
+                }
+                kept.Add(s);
+            }
+            onPoles = kept.Count;
+
+            // Vértices do mapa (esquinas e pontas) sem poste perto ficam no percurso
+            double acc = 0;
+            for (int i = 0; i < line.Count; i++)
+            {
+                if (i > 0) acc += Distance(line[i - 1], line[i]);
+                if (kept.Any(k => k.Pole && Distance(k.P, line[i]) <= tolerance)) continue;
+                kept.Add((acc, line[i], 0, false));
+            }
+            var route = new List<(double X, double Y)>();
+            foreach (var p in kept.OrderBy(k => k.Along).Select(k => k.P))
+            {
+                if (route.Count == 0 || Distance(route[route.Count - 1], p) > 0.01) route.Add(p); // Sem ponto repetido
+            }
+            return route;
+        }
+
+        private static double Distance((double X, double Y) a, (double X, double Y) b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+
+        /// <summary>Distância do ponto à linha e posição dele ao longo dela (m desde o começo).</summary>
+        private static (double Offset, double Along) Project((double X, double Y) p, IReadOnlyList<(double X, double Y)> line)
+        {
+            double best = double.MaxValue, along = 0, acc = 0;
+            for (int i = 0; i + 1 < line.Count; i++)
+            {
+                double dx = line[i + 1].X - line[i].X, dy = line[i + 1].Y - line[i].Y, len2 = dx * dx + dy * dy, len = Math.Sqrt(len2);
+                double t = len2 == 0 ? 0 : Math.Max(0, Math.Min(1, ((p.X - line[i].X) * dx + (p.Y - line[i].Y) * dy) / len2));
+                double ex = line[i].X + t * dx - p.X, ey = line[i].Y + t * dy - p.Y, d = Math.Sqrt(ex * ex + ey * ey);
+                if (d < best)
+                {
+                    best = d;
+                    along = acc + t * len;
+                }
+                acc += len;
+            }
+            return (best, along);
+        }
+
         /// <summary>Menor distância do ponto a um dos percursos (null se não houver percurso).</summary>
         public static double? DistanceToRoutes((double X, double Y) p, IEnumerable<IReadOnlyList<(double X, double Y)>> routes)
         {
