@@ -122,6 +122,12 @@ namespace FiberPlugin.UI
                 "Selecione os cabos do percurso.",
                 "A seta entra onde a NDU 009 pede (pontas, derivações e ângulos acima de 10°); a linha de comando mostra cada poste."
             },
+            ["FIBRA_IMPORTAR_REDE"] = new[]
+            {
+                "Escolha os arquivos do mapa (pode marcar todos os KML de uma pasta ou um KMZ).",
+                "Na janela, marque o que entra e o cabo de cada grupo; cabo com \"CABO DE 24\" na descrição entra como o de 24 fibras.",
+                "Tudo ou só uma área: o que já está no desenho não entra de novo, então dá para ir por partes. Os postes ficam de fora por enquanto."
+            },
             ["FIBRA_ESFORCO_TOTAL"] = new[]
             {
                 "Clique no poste.",

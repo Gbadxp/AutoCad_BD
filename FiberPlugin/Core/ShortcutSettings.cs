@@ -57,6 +57,7 @@ namespace FiberPlugin.Core
             ["FIBRA_IMPORTAR_KML"] = "FIK",
             ["FIBRA_EXPORTAR_KML"] = "FEK",
             ["FIBRA_IMPORTAR_RUAS"] = "FIR",
+            ["FIBRA_IMPORTAR_REDE"] = "FRD",
             ["FIBRA_DADOS_PROJETO"] = "FPJ",
             ["FIBRA_CONFIGURACOES"] = "FCF",
             ["FIBRA_CALCULAR_ESFORCO"] = "FCA",

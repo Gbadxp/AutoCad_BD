@@ -14,7 +14,7 @@ Compatível com **AutoCAD 2022, 2023, 2024, 2025 e 2026** (inclusive verticais c
 ## Instalação
 
 ### Instalador pronto (recomendado)
-O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.108.msi`](Instalador/FiberPlugin-1.9.108.msi).
+O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.109.msi`](Instalador/FiberPlugin-1.9.109.msi).
 Baixe, feche o AutoCAD e execute; não precisa compilar nada. Ao abrir o AutoCAD aparece a aba **Fibra**
 e a mensagem *"Fiber Plugin v&lt;versão&gt; carregado"* na linha de comando.
 
@@ -227,6 +227,7 @@ Ruas fica ao lado.
 | Importar KML | `FIBRA_IMPORTAR_KML` | Traz pontos, linhas e polígonos de um KML/KMZ para o desenho, na zona UTM do projeto (veja abaixo). |
 | Exportar KML | `FIBRA_EXPORTAR_KML` | Gera um KMZ (ou KML) do projeto para abrir no Google Earth (veja abaixo). |
 | Importar Ruas | `FIBRA_IMPORTAR_RUAS` | Baixa as ruas do OpenStreetMap de uma área e desenha na posição UTM do projeto, com nomes e mapa de fundo opcionais. **Só os nomes** escreve só os nomes das ruas, sem as linhas (veja abaixo). |
+| Importar Rede | `FIBRA_IMPORTAR_REDE` | Desenha a rede de um mapa KMZ/KML (POP, CEO, CTO e cabos) com os elementos do plugin, por partes. Botão à parte do Importar KML (veja abaixo). |
 
 ### Documentos e Pranchas
 
@@ -324,7 +325,7 @@ um aviso na linha de comando.
 | FRE | Gerar Relatório | FSO | Sobre o plugin |
 | FNO | Norma NDU 009 | FNA | Numeração Automática |
 | FUC | Atualizar Coordenadas | FNM | Numerar Clicando |
-| FIF | Imprimir Folhas | | |
+| FIF | Imprimir Folhas | FRD | Importar Rede |
 | FSP | Marcar Splitter | FCN | Cadastro Energisa |
 | FVI | Visibilidade | FVC | Ver Cadastro |
 
@@ -398,6 +399,31 @@ MultiGeometry) e converte latitude/longitude para a zona UTM do projeto (SIRGAS 
 **Exportar KML** gera um KMZ com as pastas **Postes** (modelo, tipo, ID Energisa, esforço, resultado e UTM;
 postes acima do nominal em vermelho), **CTO e CEO**, **Equipamentos Energisa** e **Cabos** (uma cor por tipo,
 com metragem e número de vãos). Precisa da zona UTM do projeto; se não houver, ela é perguntada.
+
+## Importar Rede (mapa da rede em KMZ/KML)
+
+**Importar Rede** desenha a rede de um mapa do Google Earth, como os pacotes exportados de sistemas de rede (um KML por
+tipo: `01_POP`, `02_CAIXA-EMENDA_CEO`, `05_CAIXA-ATENDIMENTO_CTO`, `08_CABO_...`) ou um KMZ com pastas, já com os
+elementos do plugin. É um botão à parte: o **Importar KML** continua como era.
+
+- **Arquivos**: escolha um ou vários de uma vez (todos os KML de uma pasta do pacote, por exemplo).
+- **O que vira o quê**: pelo nome do arquivo ou da pasta e, se ele não disser, pelo nome do elemento:
+  - `POP`/`OLT` → POP (casa vermelha com o nome, layer `FIBRA_POP`);
+  - `CEO`/`EMENDA`/`HUB` → CEO e `CTO`/`ATENDIMENTO` → CTO, com o bloco do `BLOCOS.dwg`, o texto de identificação e o
+    vínculo com o poste mais perto (se houver). O número vem do fim do nome (`CTO-SN-0005` → CTO-05); caixa sem
+    número, ou com número já usado, pega o próximo livre;
+  - linhas → cabos do plugin (layer do cabo, nome e metragem total no trecho mais longo), seguindo o traçado do mapa;
+  - `POSTE` → fica de fora por enquanto; outros pontos → ponto com o nome (layer `FIBRA_MAPA_PONTOS`).
+- **Janela**: um grupo por linha (arquivo e, nos cabos, a cor da linha: "08_CABO_derivacao · verde"), para marcar o que
+  entra, escolher o cabo do grupo e se é backbone. O cabo que diz as fibras na descrição ou no nome ("USA 17 - CABO DE
+  24", "CABO OF.48", "12FO") entra como o cabo do catálogo com esse número de fibras, da mesma linha (ASU-80, 120...) do
+  cabo do grupo; se o catálogo não tiver, entra com o cabo do grupo e o resumo avisa.
+- **Por partes**: **Tudo** ou **Só uma área** (marcada no desenho, com o mapa de fundo ou as ruas já importadas). O cabo
+  que passa pela área entra inteiro. O que já está no desenho (CTO/CEO/POP a menos de 2 m, o mesmo cabo) não entra de
+  novo, então dá para ir importando uma área de cada vez.
+- Sem zona UTM no desenho, a do mapa vira a zona do projeto.
+- Os cabos seguem o traçado do mapa, sem passar pelos postes: a metragem é a total de cada cabo. O esforço e a metragem
+  vão a vão ficam para quando os postes entrarem.
 
 ## Ruas do OpenStreetMap
 

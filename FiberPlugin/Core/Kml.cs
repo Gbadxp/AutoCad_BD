@@ -12,6 +12,7 @@ namespace FiberPlugin.Core
     public sealed class KmlFeature
     {
         public string Name { get; set; } = "";
+        public string Description { get; set; } = "";  // Texto da descrição (ex.: "USA 17 - CABO DE 24"), sem as marcas de HTML
         public string Folder { get; set; } = "";    // Pasta mais próxima no Google Earth ("" = raiz)
         public KmlKind Kind { get; set; }
         public List<(double Lon, double Lat)> Coords { get; } = new List<(double, double)>();
@@ -64,6 +65,7 @@ namespace FiberPlugin.Core
             foreach (XElement placemark in doc.Descendants().Where(e => e.Name.LocalName == "Placemark"))
             {
                 string name = Child(placemark, "name")?.Value.Trim() ?? "";
+                string description = PlainText(Child(placemark, "description")?.Value ?? "");
                 var style = new List<XElement>();
                 if (Child(placemark, "Style") is XElement inline) style.Add(inline);
                 if (ResolveStyle(styles, Child(placemark, "styleUrl")?.Value, 0) is XElement shared) style.Add(shared);
@@ -92,6 +94,7 @@ namespace FiberPlugin.Core
                     var feature = new KmlFeature
                     {
                         Name = name,
+                        Description = description,
                         Folder = folder,
                         Kind = kind.Value,
                         IconHref = StyleValue(style, "IconStyle", "Icon", "href") ?? "",
@@ -109,6 +112,14 @@ namespace FiberPlugin.Core
 
         private static XElement? Child(XElement parent, string localName) =>
             parent.Elements().FirstOrDefault(e => e.Name.LocalName == localName);
+
+        /// <summary>Descrição sem as marcas de HTML (o Google Earth costuma gravar uma tabela), numa linha só.</summary>
+        private static string PlainText(string html)
+        {
+            string text = System.Text.RegularExpressions.Regex.Replace(html, "<[^>]*>", " ");
+            text = System.Net.WebUtility.HtmlDecode(text);
+            return System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
+        }
 
         /// <summary>Estilo "normal" de um styleUrl ("#id" ou "arquivo.kml#id"), passando por StyleMap e gx:CascadingStyle.</summary>
         private static XElement? ResolveStyle(Dictionary<string, XElement> styles, string? url, int depth)

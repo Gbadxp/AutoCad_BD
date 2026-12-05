@@ -105,7 +105,8 @@ namespace FiberPlugin.UI
             ["FIBRA_IMPORTAR_KML"] = PaintKmlImport,
             ["FIBRA_EXPORTAR_KML"] = PaintKmlExport,
             ["FIBRA_GRUPO_KML"] = PaintKml,
-            ["FIBRA_IMPORTAR_RUAS"] = PaintRoads
+            ["FIBRA_IMPORTAR_RUAS"] = PaintRoads,
+            ["FIBRA_IMPORTAR_REDE"] = PaintNetworkImport
         };
 
         private static readonly Dictionary<string, object> Cache = new Dictionary<string, object>();
@@ -715,6 +716,17 @@ namespace FiberPlugin.UI
             dc.DrawLine(lane, new W.Point(15.5, 21), new W.Point(29, 21));
             dc.DrawLine(lane, new W.Point(11, 5), new W.Point(11, 16.5));
             Arrow(dc, ink.Green, 30, 3, 21.5, 11.5, 2.4);
+        }
+
+        private static void PaintNetworkImport(M.DrawingContext dc, Ink ink)
+        {
+            // POP (casa vermelha) com o cabo se dividindo até duas caixas, e a seta verde de importar
+            dc.DrawGeometry(null, Ink.Pen(ink.Green, 2.2), G("M11,25.5 L17.5,25.5 L23.5,18 M17.5,25.5 L23.5,28"));
+            dc.DrawGeometry(ink.Red, Ink.Pen(ink.White, 0.8), G("M2,30 L2,22.5 L7,17.5 L12,22.5 L12,30 Z"));
+            M.Pen border = Ink.Pen(ink.Line, 1.2);
+            dc.DrawRoundedRectangle(ink.Paper, border, new W.Rect(22.5, 14, 7.5, 6.5), 1, 1);
+            dc.DrawRoundedRectangle(ink.Paper, border, new W.Rect(22.5, 25, 7.5, 6), 1, 1);
+            Arrow(dc, ink.Green, 30, 2, 20.5, 11.5, 2.2);
         }
     }
 }

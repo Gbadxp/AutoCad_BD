@@ -136,7 +136,10 @@ namespace FiberPlugin.UI
             {
                 new Tool("FIBRA_IMPORTAR_KML", "Importar KML", "Pontos, linhas e polígonos de um KML/KMZ para o desenho", "Importar\nKML", ribbonMenu: "KML"),
                 new Tool("FIBRA_EXPORTAR_KML", "Exportar KML", "Postes, CTO/CEO e cabos do projeto para o Google Earth", "Exportar\nKML", ribbonMenu: "KML"),
-                new Tool("FIBRA_IMPORTAR_RUAS", "Importar Ruas", "Ruas do OpenStreetMap na posição UTM do projeto", "Importar\nRuas")
+                new Tool("FIBRA_IMPORTAR_RUAS", "Importar Ruas", "Ruas do OpenStreetMap na posição UTM do projeto", "Importar\nRuas"),
+                // Botão à parte do Importar KML: a rede inteira do mapa (POP, caixas e cabos) com os elementos do plugin
+                new Tool("FIBRA_IMPORTAR_REDE", "Importar Rede", "POP, CEO, CTO e cabos do mapa da rede (KMZ/KML) como elementos do plugin, por partes",
+                    "Importar\nRede")
             }),
             ("Pranchas", new[]
             {
