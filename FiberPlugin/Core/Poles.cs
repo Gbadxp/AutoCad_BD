@@ -22,9 +22,16 @@ namespace FiberPlugin.Core
         /// <summary>ID do poste fornecido pela Energisa (ID_Poste da Tabela A da NDU 009). Vazio enquanto não informado.</summary>
         public string EnergisaId { get; set; } = "";
 
-        /// <summary>"11/300" (altura em m / esforço em daN), o texto mostrado no desenho.</summary>
+        /// <summary>
+        /// Material do poste sem esforço nominal (ex.: "MADEIRA", da base de postes da Energisa no Importar Rede): aparece no
+        /// texto no lugar do esforço. Vazio nos postes com esforço.
+        /// </summary>
+        public string Material { get; set; } = "";
+
+        /// <summary>"11/300" (altura em m / esforço em daN), o texto mostrado no desenho; sem esforço, "11/MADEIRA".</summary>
         public string HeightEffort =>
-            HeightM.ToString("0.#", CultureInfo.InvariantCulture) + "/" + EffortDaN.ToString("0", CultureInfo.InvariantCulture);
+            HeightM.ToString("0.#", CultureInfo.InvariantCulture) + "/" +
+            (EffortDaN > 0 || Material.Length == 0 ? EffortDaN.ToString("0", CultureInfo.InvariantCulture) : Material);
 
         /// <summary>"DT 11/300", usado na listagem de postes.</summary>
         public string Designation => $"{Type} {HeightEffort}";

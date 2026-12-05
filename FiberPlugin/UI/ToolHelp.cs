@@ -124,9 +124,9 @@ namespace FiberPlugin.UI
             },
             ["FIBRA_IMPORTAR_REDE"] = new[]
             {
-                "Escolha os arquivos do mapa (pode marcar todos os KML de uma pasta ou um KMZ).",
+                "Escolha os arquivos do mapa (todos os KML de uma pasta ou um KMZ) e, se quiser os postes, o KMZ da base da Energisa junto.",
                 "Na janela, marque o que entra e o cabo de cada grupo; cabo com \"CABO DE 24\" na descrição entra como o de 24 fibras.",
-                "Tudo ou só uma área: o que já está no desenho não entra de novo, então dá para ir por partes. Os postes ficam de fora por enquanto."
+                "Tudo ou só uma área; postes da base todos ou só perto dos cabos. O que já está no desenho não entra de novo, e o poste desenhado vale."
             },
             ["FIBRA_ESFORCO_TOTAL"] = new[]
             {

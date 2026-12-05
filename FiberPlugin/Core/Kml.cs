@@ -22,6 +22,9 @@ namespace FiberPlugin.Core
         public string? IconColor { get; set; }      // aabbggrr
         public double IconScale { get; set; } = 1.0;
         public string? LineColor { get; set; }      // aabbggrr
+
+        /// <summary>Campos do ExtendedData (base de postes da Energisa: ID, CÓDIGO_DO_...). Null quando não lido.</summary>
+        public Dictionary<string, string>? Data { get; set; }
     }
 
     /// <summary>

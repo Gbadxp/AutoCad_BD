@@ -122,7 +122,7 @@ namespace FiberPlugin.Commands
         }
 
         /// <summary>Poste completo: bloco com atributos, dados gravados (XData) e texto de identificação.</summary>
-        internal static void PlacePole(Transaction tr, Database db, BlockTableRecord space, ObjectId blockId, Point3d point,
+        internal static BlockReference PlacePole(Transaction tr, Database db, BlockTableRecord space, ObjectId blockId, Point3d point,
             double rotation, PoleData data, UtmSettings? utm)
         {
             BlockReference br = CadHelpers.InsertBlock(tr, space, blockId, point, rotation, null, tag =>
@@ -134,6 +134,7 @@ namespace FiberPlugin.Commands
 
             XDataTags.TagPole(tr, db, br, data);
             PoleLabels.Place(tr, db, space, br, data, PoleLabels.NewBlock);
+            return br;
         }
 
         /// <summary>

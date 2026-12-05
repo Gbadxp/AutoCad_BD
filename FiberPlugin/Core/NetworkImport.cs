@@ -7,7 +7,11 @@ using FiberPlugin.Models;
 namespace FiberPlugin.Core
 {
     /// <summary>O que um elemento do mapa da rede (KMZ/KML) vira no desenho, no Importar Rede.</summary>
-    public enum NetworkRole { Pop, Ceo, Cto, Cable, Other, Pole }
+    /// <remarks>
+    /// Na ordem em que entram: os postes da base antes das caixas, para a caixa já achar o poste dela. Pole = postes do
+    /// levantamento de campo (pontos de um arquivo POSTE), que ficam de fora: os postes vêm da base da Energisa.
+    /// </remarks>
+    public enum NetworkRole { Pop, BasePole, Ceo, Cto, Cable, Other, Pole }
 
     /// <summary>
     /// Elementos do mesmo tipo e da mesma origem (arquivo ou pasta do KMZ e, nos cabos, a cor da linha): a janela do
@@ -39,6 +43,25 @@ namespace FiberPlugin.Core
     {
         public const double SamePlace = 2.0;  // m: CTO/CEO/POP a menos disso de uma já desenhada é a mesma
         public const double SamePath = 1.0;   // m: cabo com todos os vértices a menos disso de um já desenhado é o mesmo
+        public const double DrawnPole = 5.0;  // m: poste da base a menos disso de um poste já desenhado não entra (vale o desenhado)
+        public const double NearCable = 15.0; // m: "só perto dos cabos" pega os postes da base a até isso de um cabo
+
+        /// <summary>Menor distância do ponto a um dos percursos (null se não houver percurso).</summary>
+        public static double? DistanceToRoutes((double X, double Y) p, IEnumerable<IReadOnlyList<(double X, double Y)>> routes)
+        {
+            double best = double.MaxValue;
+            foreach (IReadOnlyList<(double X, double Y)> r in routes)
+            {
+                for (int i = 0; i + 1 < r.Count; i++)
+                {
+                    double dx = r[i + 1].X - r[i].X, dy = r[i + 1].Y - r[i].Y, len2 = dx * dx + dy * dy;
+                    double t = len2 == 0 ? 0 : Math.Max(0, Math.Min(1, ((p.X - r[i].X) * dx + (p.Y - r[i].Y) * dy) / len2));
+                    double ex = r[i].X + t * dx - p.X, ey = r[i].Y + t * dy - p.Y;
+                    best = Math.Min(best, ex * ex + ey * ey);
+                }
+            }
+            return best == double.MaxValue ? (double?)null : Math.Sqrt(best);
+        }
 
         /// <summary>Separa os elementos de cada arquivo em grupos, na ordem POP, CEO, CTO, cabos, outros e postes.</summary>
         public static List<NetworkGroup> Group(IEnumerable<(string File, List<KmlFeature> Features)> files)
@@ -110,7 +133,8 @@ namespace FiberPlugin.Core
             NetworkRole.Ceo => "CEO",
             NetworkRole.Cto => "CTO",
             NetworkRole.Cable => "Cabo",
-            NetworkRole.Pole => "Postes (de fora por enquanto)",
+            NetworkRole.BasePole => "Postes da base",
+            NetworkRole.Pole => "Fica de fora",
             _ => "Ícone"
         };
 

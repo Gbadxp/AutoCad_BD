@@ -45,9 +45,16 @@ namespace FiberPlugin.Core
         }
 
         /// <summary>Grava no bloco os dados do poste: número, tipo (DT/CC), altura, esforço nominal e esforço existente.</summary>
-        public static void TagPole(Transaction tr, Database db, Entity ent, PoleData data) =>
-            Write(tr, db, ent, PoleKind, Int(data.Number), Text(data.Type), Real(data.HeightM), Real(data.EffortDaN), Real(data.ExistingKgf),
-                Text(data.EnergisaId));
+        public static void TagPole(Transaction tr, Database db, Entity ent, PoleData data)
+        {
+            // O material (1.9.110) só vai quando existe: os postes de sempre ficam gravados igual às versões anteriores
+            if (data.Material.Length > 0)
+                Write(tr, db, ent, PoleKind, Int(data.Number), Text(data.Type), Real(data.HeightM), Real(data.EffortDaN), Real(data.ExistingKgf),
+                    Text(data.EnergisaId), Text(data.Material));
+            else
+                Write(tr, db, ent, PoleKind, Int(data.Number), Text(data.Type), Real(data.HeightM), Real(data.EffortDaN), Real(data.ExistingKgf),
+                    Text(data.EnergisaId));
+        }
 
         public static PoleData? ReadPole(Entity ent)
         {
@@ -63,7 +70,8 @@ namespace FiberPlugin.Core
                 HeightM = height,
                 EffortDaN = effort,
                 ExistingKgf = d.Length > 4 && d[4].Value is double existing ? existing : 0,
-                EnergisaId = d.Length > 5 ? d[5].Value as string ?? "" : ""
+                EnergisaId = d.Length > 5 ? d[5].Value as string ?? "" : "",
+                Material = d.Length > 6 ? d[6].Value as string ?? "" : ""
             };
         }
 

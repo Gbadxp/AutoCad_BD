@@ -14,7 +14,7 @@ Compatível com **AutoCAD 2022, 2023, 2024, 2025 e 2026** (inclusive verticais c
 ## Instalação
 
 ### Instalador pronto (recomendado)
-O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.109.msi`](Instalador/FiberPlugin-1.9.109.msi).
+O instalador da versão atual fica em [`Instalador/FiberPlugin-1.9.110.msi`](Instalador/FiberPlugin-1.9.110.msi).
 Baixe, feche o AutoCAD e execute; não precisa compilar nada. Ao abrir o AutoCAD aparece a aba **Fibra**
 e a mensagem *"Fiber Plugin v&lt;versão&gt; carregado"* na linha de comando.
 
@@ -406,24 +406,36 @@ com metragem e número de vãos). Precisa da zona UTM do projeto; se não houver
 tipo: `01_POP`, `02_CAIXA-EMENDA_CEO`, `05_CAIXA-ATENDIMENTO_CTO`, `08_CABO_...`) ou um KMZ com pastas, já com os
 elementos do plugin. É um botão à parte: o **Importar KML** continua como era.
 
-- **Arquivos**: escolha um ou vários de uma vez (todos os KML de uma pasta do pacote, por exemplo).
+- **Arquivos**: escolha um ou vários de uma vez (todos os KML de uma pasta do pacote, por exemplo) e, para os postes, o
+  KMZ da base de postes da Energisa junto.
 - **O que vira o quê**: pelo nome do arquivo ou da pasta e, se ele não disser, pelo nome do elemento:
   - `POP`/`OLT` → POP (casa vermelha com o nome, layer `FIBRA_POP`);
   - `CEO`/`EMENDA`/`HUB` → CEO e `CTO`/`ATENDIMENTO` → CTO, com o bloco do `BLOCOS.dwg`, o texto de identificação e o
     vínculo com o poste mais perto (se houver). O número vem do fim do nome (`CTO-SN-0005` → CTO-05); caixa sem
     número, ou com número já usado, pega o próximo livre;
   - linhas → cabos do plugin (layer do cabo, nome e metragem total no trecho mais longo), seguindo o traçado do mapa;
-  - `POSTE` → fica de fora por enquanto; outros pontos → ponto com o nome (layer `FIBRA_MAPA_PONTOS`).
+  - pontos de um arquivo `POSTE` do mapa (levantamento de campo) → ficam de fora: os postes vêm da base da Energisa;
+    outros pontos → ponto com o nome (layer `FIBRA_MAPA_PONTOS`).
+- **Postes da base da Energisa**: o KMZ da base (pontos sem nome, com ID, TIPO_DE_PO, HEIGHT, ESFORÇO, MATERIAL_1 e
+  CÓDIGO_DO_ como `DT11/400` nos dados de cada um) é reconhecido sozinho. A base tem a região inteira (mais de 100 mil
+  postes): o plugin lê o arquivo aos poucos e guarda só os postes da região do mapa da rede e do que já está desenhado
+  (com uns 300 m de folga); sem nenhum dos dois, pede para marcar a área. Cada poste entra como poste do plugin: Duplo T
+  ou Circular, altura e esforço do código (`DT11/400` → 11/400) e o **ID Energisa** preenchido. Poste de madeira
+  (`MD11/Leve`) fica **sem esforço**, porque não tem como medir: o texto mostra `11/MADEIRA` e o cálculo, "SEM NOMINAL".
+  Os postes entram numerados de norte para sul (o Numerar Auto refaz seguindo os cabos), com DT na rotação 0°, e antes
+  das caixas, que já se ligam a eles. O poste já desenhado vale: o da base a até 5 m de um poste do desenho, ou com o
+  mesmo ID Energisa, não entra. Inserir Postes continua igual (o modelo é o que você escolher).
 - **Janela**: um grupo por linha (arquivo e, nos cabos, a cor da linha: "08_CABO_derivacao · verde"), para marcar o que
   entra, escolher o cabo do grupo e se é backbone. O cabo que diz as fibras na descrição ou no nome ("USA 17 - CABO DE
   24", "CABO OF.48", "12FO") entra como o cabo do catálogo com esse número de fibras, da mesma linha (ASU-80, 120...) do
   cabo do grupo; se o catálogo não tiver, entra com o cabo do grupo e o resumo avisa.
 - **Por partes**: **Tudo** ou **Só uma área** (marcada no desenho, com o mapa de fundo ou as ruas já importadas). O cabo
   que passa pela área entra inteiro. O que já está no desenho (CTO/CEO/POP a menos de 2 m, o mesmo cabo) não entra de
-  novo, então dá para ir importando uma área de cada vez.
+  novo, então dá para ir importando uma área de cada vez. **Postes da base**: todos na área ou **só perto dos cabos**
+  (a até 15 m de um cabo do mapa ou do desenho), para não trazer os postes das ruas sem rede.
 - Sem zona UTM no desenho, a do mapa vira a zona do projeto.
 - Os cabos seguem o traçado do mapa, sem passar pelos postes: a metragem é a total de cada cabo. O esforço e a metragem
-  vão a vão ficam para quando os postes entrarem.
+  vão a vão ficam para quando os cabos forem ligados aos postes.
 
 ## Ruas do OpenStreetMap
 

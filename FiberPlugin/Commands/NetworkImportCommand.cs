@@ -33,10 +33,13 @@ namespace FiberPlugin.Commands
             string[]? paths = AskFiles();
             if (paths == null) return;
 
-            // Leitura: um arquivo com problema não impede os outros
+            // A base de postes da Energisa (arquivo grande, com a região inteira) é lida à parte, aos poucos e só na área
+            // do projeto; os outros arquivos são o mapa da rede
+            List<string> basePaths = paths.Where(PoleBase.IsPoleBase).ToList();
             var files = new List<(string File, List<KmlFeature> Features)>();
-            foreach (string path in paths)
+            foreach (string path in paths.Except(basePaths))
             {
+                // Um arquivo com problema não impede os outros
                 try
                 {
                     files.Add((path, Kml.Read(path)));
@@ -48,26 +51,87 @@ namespace FiberPlugin.Commands
                 }
             }
             List<NetworkGroup> groups = NetworkImport.Group(files);
-            List<KmlFeature> all = groups.SelectMany(g => g.Features).ToList();
-            if (all.Count == 0)
+            List<KmlFeature> network = groups.SelectMany(g => g.Features).ToList();
+            if (network.Count == 0 && basePaths.Count == 0)
             {
                 ed.WriteMessage("\n[AVISO]: Os arquivos não têm pontos nem linhas.");
                 return;
             }
 
-            // Zona do desenho; sem ela, a do primeiro elemento (gravada só na hora de desenhar)
+            // Zona do desenho; sem ela, a do primeiro elemento do mapa (gravada só na hora de desenhar)
             UtmSettings? projectZone = UtmZone.Get(db);
-            (double Lon, double Lat) first = all[0].Coords[0];
-            UtmSettings utm = projectZone ?? new UtmSettings { Zone = UtmZone.ZoneFor(first.Lon), South = first.Lat < 0 };
+            UtmSettings? zone = projectZone ?? (network.Count > 0
+                ? new UtmSettings { Zone = UtmZone.ZoneFor(network[0].Coords[0].Lon), South = network[0].Coords[0].Lat < 0 }
+                : null);
+            if (zone == null)
+            {
+                ed.WriteMessage("\n[AVISO]: Para ler os postes da base, o desenho precisa da Zona UTM do projeto (Configuração de Projeto). " +
+                                "Ou escolha junto os arquivos do mapa da rede: a zona vem deles.");
+                return;
+            }
+            UtmSettings utm = zone;
             double center = utm.Zone * 6 - 183;
-            int outside = all.SelectMany(f => f.Coords).Count(c => Math.Abs(c.Lon - center) > 4);
+            int outside = network.SelectMany(f => f.Coords).Count(c => Math.Abs(c.Lon - center) > 4);
             if (outside > 0) ed.WriteMessage($"\n[AVISO]: {outside} coordenada(s) bem fora da zona {utm.Zone}: confira se o mapa é desta região.");
+
+            // Cabos e blocos do plugin que já estão no desenho: os postes "perto dos cabos" e a área a ler da base
+            var drawnRoutes = new List<IReadOnlyList<(double X, double Y)>>();
+            var drawnPoints = new List<(double X, double Y)>();
+            using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction())
+            {
+                foreach (ObjectId id in CadHelpers.OpenModelSpace(tr, db, OpenMode.ForRead))
+                {
+                    DBObject obj = tr.GetObject(id, OpenMode.ForRead);
+                    if (obj is Polyline poly && XDataTags.GetCableName(poly) != null) drawnRoutes.Add(CableDrawing.Path(poly));
+                    else if (obj is BlockReference br && (XDataTags.ReadPole(br) != null || XDataTags.ReadBox(br) != null))
+                        drawnPoints.Add((br.Position.X, br.Position.Y));
+                }
+            }
+
+            if (basePaths.Count > 0)
+            {
+                (double MinLon, double MinLat, double MaxLon, double MaxLat)? region =
+                    BaseRegion(network, drawnRoutes.SelectMany(r => r).Concat(drawnPoints), utm) ?? AskBaseRegion(ed, utm);
+                if (region is not { } r) return;
+                foreach (string path in basePaths)
+                {
+                    ed.WriteMessage($"\nLendo a base de postes {Path.GetFileName(path)} (só a região do projeto)...");
+                    try
+                    {
+                        List<KmlFeature> poles = PoleBase.Read(path, r.MinLon, r.MinLat, r.MaxLon, r.MaxLat, out int total);
+                        ed.WriteMessage($"\n[INFO]: {poles.Count} de {total} postes da base estão nesta região.");
+                        if (poles.Count == 0) continue;
+                        var group = new NetworkGroup { Source = Path.GetFileNameWithoutExtension(path), Role = NetworkRole.BasePole };
+                        group.Features.AddRange(poles);
+                        groups.Add(group);
+                    }
+                    catch (System.Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException ||
+                                                      ex is System.Xml.XmlException)
+                    {
+                        ed.WriteMessage($"\n[ERRO]: Não foi possível ler {Path.GetFileName(path)} ({ex.Message}).");
+                    }
+                }
+                groups = groups.OrderBy(g => g.Role).ThenBy(g => g.Source, StringComparer.OrdinalIgnoreCase)
+                    .ThenByDescending(g => g.Features.Count).ToList();
+            }
+            List<KmlFeature> all = groups.SelectMany(g => g.Features).ToList();
+            if (all.Count == 0)
+            {
+                ed.WriteMessage("\n[AVISO]: Nada para importar.");
+                return;
+            }
 
             var coords = new Dictionary<KmlFeature, List<(double X, double Y)>>();
             foreach (KmlFeature f in all)
             {
                 coords[f] = f.Coords.Select(c => UtmZone.FromGeographic(c.Lat, c.Lon, utm.Zone, utm.South)).ToList();
             }
+
+            // Postes da base perto de um cabo (do mapa ou do desenho), para a opção "só perto dos cabos"
+            List<IReadOnlyList<(double X, double Y)>> routes = groups.Where(g => g.Role == NetworkRole.Cable).SelectMany(g => g.Features)
+                .Select(f => (IReadOnlyList<(double X, double Y)>)coords[f]).Concat(drawnRoutes).ToList();
+            var nearCables = new HashSet<KmlFeature>(groups.Where(g => g.Role == NetworkRole.BasePole).SelectMany(g => g.Features)
+                .Where(f => NetworkImport.DistanceToRoutes(coords[f][0], routes) <= NetworkImport.NearCable));
 
             // Tipo dos cabos de cada grupo (sugerido), escolhido na janela
             List<CableModel> catalog = groups.Any(g => g.Role == NetworkRole.Cable) ? CableProvider.GetCables(ed) : new List<CableModel>();
@@ -77,21 +141,37 @@ namespace FiberPlugin.Commands
                 foreach (NetworkGroup g in groups.Where(g => g.Role == NetworkRole.Cable)) g.Import = false;
             }
 
-            Func<KmlFeature, bool> inArea;
+            Func<KmlFeature, bool> takes;
             (double MinX, double MinY, double MaxX, double MaxY)? area;
             string fileList = paths.Length == 1 ? Path.GetFileName(paths[0]) : $"{paths.Length} arquivos de {Path.GetFileName(Path.GetDirectoryName(paths[0]))}";
-            using (var form = new UI.NetworkImportForm(groups, catalog.Select(c => c.ShortName).ToList(), coords, fileList))
+            using (var form = new UI.NetworkImportForm(groups, catalog.Select(c => c.ShortName).ToList(), coords, nearCables, fileList))
             {
                 form.PickInDrawing = () => Pick(ed, form);
                 if (AcApp.ShowModalDialog(form) != System.Windows.Forms.DialogResult.OK) return;
                 area = form.Area;
-                inArea = form.InArea;
+                takes = form.Takes;
             }
 
+            // Postes da base de norte para sul (e de oeste para leste): a numeração sai em ordem no mapa
             var chosen = groups.Where(g => g.Import && g.Role != NetworkRole.Pole)
-                .Select(g => (Group: g, Features: g.Features.Where(inArea).ToList()))
+                .Select(g => (Group: g, Features: g.Features.Where(takes)
+                    .OrderBy(f => g.Role == NetworkRole.BasePole ? -Math.Round(coords[f][0].Y / 20) : 0)
+                    .ThenBy(f => g.Role == NetworkRole.BasePole ? coords[f][0].X : 0).ToList()))
                 .Where(x => x.Features.Count > 0).ToList();
             if (chosen.Count == 0) return;
+
+            // Postes da base: modelo (DT ou CC, altura, esforço) e bloco de cada tipo
+            var poleData = new Dictionary<KmlFeature, PoleData>();
+            foreach (KmlFeature f in chosen.Where(x => x.Group.Role == NetworkRole.BasePole).SelectMany(x => x.Features))
+            {
+                if (PoleBase.ToPole(f) is PoleData data) poleData[f] = data;
+            }
+            var poleBlocks = new Dictionary<string, ObjectId>();
+            foreach (string type in poleData.Values.Select(d => d.Type).Distinct())
+            {
+                ObjectId block = InsertPoleCommand.LoadBlock(ed, db, type);
+                if (!block.IsNull) poleBlocks[type] = block;
+            }
 
             // Bloco das caixas: o do BLOCOS.dwg; com mais de um modelo, escolhido uma vez para cada tipo
             var boxBlocks = new Dictionary<string, (ObjectId Id, double Scale, Vector3d Offset)>();
@@ -113,7 +193,7 @@ namespace FiberPlugin.Commands
                 boxBlocks[kind] = (blockId, scale, offset);
             }
 
-            var result = Draw(doc, chosen, coords, catalog, boxBlocks, utm, projectZone == null);
+            var result = Draw(doc, chosen, coords, catalog, boxBlocks, poleData, poleBlocks, utm, projectZone == null);
             Report(ed, result, groups, utm, projectZone == null);
 
             // Zoom no que entrou (na área marcada, ou em tudo o que foi lido)
@@ -130,16 +210,17 @@ namespace FiberPlugin.Commands
         /// <summary>O que entrou, o que já estava no desenho e o que precisou de ajuste, para o resumo.</summary>
         private sealed class ImportResult
         {
-            public int Pops, Ceos, Ctos, Cables, Icons;
+            public int Pops, Ceos, Ctos, Cables, Icons, BasePoles, WoodPoles;
             public double CableMeters;
-            public int SamePlace, SameCable, Renumbered, NoBlock, CableByDescription;
+            public int SamePlace, SameCable, SamePole, Renumbered, NoBlock, PoleNoBlock, CableByDescription;
             public List<string> MissingFibers = new List<string>(); // "48 fibras (CABO-0076)"
-            public int Total => Pops + Ceos + Ctos + Cables + Icons;
+            public int Total => Pops + Ceos + Ctos + Cables + Icons + BasePoles;
         }
 
         private static ImportResult Draw(Document doc, List<(NetworkGroup Group, List<KmlFeature> Features)> chosen,
             Dictionary<KmlFeature, List<(double X, double Y)>> coords, List<CableModel> catalog,
-            Dictionary<string, (ObjectId Id, double Scale, Vector3d Offset)> boxBlocks, UtmSettings utm, bool setZone)
+            Dictionary<string, (ObjectId Id, double Scale, Vector3d Offset)> boxBlocks,
+            Dictionary<KmlFeature, PoleData> poleData, Dictionary<string, ObjectId> poleBlocks, UtmSettings utm, bool setZone)
         {
             Database db = doc.Database;
             var result = new ImportResult();
@@ -191,6 +272,13 @@ namespace FiberPlugin.Commands
                     }
                 }
 
+                // Postes: o desenhado vale (a menos de DrawnPole do poste da base, ou com o mesmo ID Energisa)
+                HashSet<int> poleNumbers = Poles.UsedNumbers(tr, space);
+                var poleIds = new HashSet<string>(poles.Select(p => p.Data?.EnergisaId ?? "").Where(id => id.Length > 0), StringComparer.OrdinalIgnoreCase);
+                bool PoleThere(Point3d p, string id) =>
+                    (id.Length > 0 && poleIds.Contains(id)) || poles.Any(q => q.Position.DistanceTo(p) <= NetworkImport.DrawnPole);
+                int nextPole = 1;
+
                 double scale = DrawingScale.Factor(db);
                 foreach (var (group, features) in chosen)
                 {
@@ -205,6 +293,21 @@ namespace FiberPlugin.Commands
                                 DrawMark(tr, db, space, point, f.Name, scale, IconShapes.House, PopLayer);
                                 marks.Add((PopLayer, point));
                                 result.Pops++;
+                                break;
+
+                            case NetworkRole.BasePole:
+                                if (!poleData.TryGetValue(f, out PoleData? pole)) break;
+                                if (!poleBlocks.TryGetValue(pole.Type, out ObjectId poleBlock)) { result.PoleNoBlock++; break; }
+                                if (PoleThere(point, pole.EnergisaId)) { result.SamePole++; break; }
+                                nextPole = Poles.NextFree(poleNumbers, nextPole);
+                                pole.Number = nextPole;
+                                poleNumbers.Add(nextPole);
+                                BlockReference placed = InsertPoleCommand.PlacePole(tr, db, space, poleBlock, point, 0, pole, utm);
+                                // Entra na lista: as caixas que vêm depois se ligam a ele, e não entra outro em cima
+                                poles.Add(new PoleInfo { Id = placed.ObjectId, Position = point, Number = PoleData.NumberText(pole.Number), Data = pole });
+                                if (pole.EnergisaId.Length > 0) poleIds.Add(pole.EnergisaId);
+                                result.BasePoles++;
+                                if (pole.EffortDaN <= 0) result.WoodPoles++;
                                 break;
 
                             case NetworkRole.Cto:
@@ -312,6 +415,7 @@ namespace FiberPlugin.Commands
             if (zoneSet) ed.WriteMessage($"\n[INFO]: Zona UTM do projeto definida pelo mapa: {utm.Zone} {(utm.South ? "Sul" : "Norte")} (troca em Configuração de Projeto).");
             var parts = new List<string>();
             if (r.Pops > 0) parts.Add($"{r.Pops} POP");
+            if (r.BasePoles > 0) parts.Add($"{r.BasePoles} poste(s) da base" + (r.WoodPoles > 0 ? $" ({r.WoodPoles} de madeira, sem esforço)" : ""));
             if (r.Ceos > 0) parts.Add($"{r.Ceos} CEO");
             if (r.Ctos > 0) parts.Add($"{r.Ctos} CTO");
             if (r.Cables > 0) parts.Add($"{r.Cables} cabo(s) ({r.CableMeters / 1000:F2} km)");
@@ -331,11 +435,53 @@ namespace FiberPlugin.Commands
                                 $"ou cadastre o cabo em Configurações > Cabos): {string.Join(", ", r.MissingFibers.Take(8))}" +
                                 (r.MissingFibers.Count > 8 ? "..." : "") + ".");
             if (r.NoBlock > 0) ed.WriteMessage($"\n[AVISO]: {r.NoBlock} caixa(s) ficaram de fora: não há bloco de CTO/CEO no BLOCOS.dwg.");
-            int poles = groups.Where(g => g.Role == NetworkRole.Pole).Sum(g => g.Features.Count);
-            if (poles > 0) ed.WriteMessage($"\n[INFO]: {poles} poste(s) do mapa ficaram de fora (a importação dos postes fica para depois).");
+            if (r.PoleNoBlock > 0) ed.WriteMessage($"\n[AVISO]: {r.PoleNoBlock} poste(s) da base ficaram de fora: falta o bloco do tipo no BLOCOS.dwg.");
+            if (r.SamePole > 0)
+                ed.WriteMessage($"\n[INFO]: {r.SamePole} poste(s) da base não entraram: já há um poste desenhado a até {NetworkImport.DrawnPole:0} m " +
+                                "(vale o desenhado) ou com o mesmo ID Energisa.");
+            if (r.BasePoles > 0)
+                ed.WriteMessage("\n[DICA]: Os postes da base entram com o modelo e o ID da Energisa, numerados de norte para sul; o Numerar Auto " +
+                                "refaz a numeração seguindo os cabos. DT entra com rotação 0°.");
+            int survey = groups.Where(g => g.Role == NetworkRole.Pole).Sum(g => g.Features.Count);
+            if (survey > 0) ed.WriteMessage($"\n[INFO]: {survey} poste(s) do levantamento ficaram de fora: os postes vêm da base da Energisa.");
             if (r.Cables > 0)
                 ed.WriteMessage("\n[INFO]: Os cabos seguem o traçado do mapa, sem passar pelos postes: a metragem é a total de cada cabo; " +
-                                "esforço e metragem vão a vão ficam para quando os postes entrarem.");
+                                "esforço e metragem vão a vão ficam para quando os cabos forem ligados aos postes.");
+        }
+
+        private const double BaseMargin = 0.003; // graus (cerca de 330 m) em volta da rede, na leitura da base de postes
+
+        /// <summary>
+        /// Região a ler da base de postes, em graus: a do mapa da rede e do que o plugin já desenhou, com folga. Null se não
+        /// houver nenhum dos dois.
+        /// </summary>
+        private static (double MinLon, double MinLat, double MaxLon, double MaxLat)? BaseRegion(List<KmlFeature> network,
+            IEnumerable<(double X, double Y)> drawn, UtmSettings utm)
+        {
+            var points = network.SelectMany(f => f.Coords).ToList();
+            foreach (var (x, y) in drawn)
+            {
+                var (lat, lon) = UtmZone.ToGeographic(x, y, utm.Zone, utm.South);
+                points.Add((lon, lat));
+            }
+            if (points.Count == 0) return null;
+            return (points.Min(p => p.Lon) - BaseMargin, points.Min(p => p.Lat) - BaseMargin,
+                    points.Max(p => p.Lon) + BaseMargin, points.Max(p => p.Lat) + BaseMargin);
+        }
+
+        /// <summary>Sem mapa da rede nem nada desenhado: o usuário marca no desenho a área dos postes. Null se cancelar.</summary>
+        private static (double MinLon, double MinLat, double MaxLon, double MaxLat)? AskBaseRegion(Editor ed, UtmSettings utm)
+        {
+            ed.WriteMessage("\nA base tem os postes de uma região inteira: marque a área do projeto (com o mapa de fundo ou as ruas).");
+            PromptPointResult first = ed.GetPoint("\nPrimeiro canto da área dos postes: ");
+            if (first.Status != PromptStatus.OK) return null;
+            PromptPointResult second = ed.GetCorner("\nCanto oposto: ", first.Value);
+            if (second.Status != PromptStatus.OK) return null;
+            Matrix3d ucs = ed.CurrentUserCoordinateSystem;
+            Point3d a = first.Value.TransformBy(ucs), b = second.Value.TransformBy(ucs);
+            var (lat1, lon1) = UtmZone.ToGeographic(a.X, a.Y, utm.Zone, utm.South);
+            var (lat2, lon2) = UtmZone.ToGeographic(b.X, b.Y, utm.Zone, utm.South);
+            return (Math.Min(lon1, lon2), Math.Min(lat1, lat2), Math.Max(lon1, lon2), Math.Max(lat1, lat2));
         }
 
         /// <summary>Arquivos do mapa: um ou vários KML/KMZ (ex.: todos os de uma pasta do pacote, de uma vez). Null se cancelar.</summary>
